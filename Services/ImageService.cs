@@ -19,15 +19,15 @@ public class ImageService
             int destWidth = destHeight * sourceWidth / sourceHeight;
 
             var info = new SKImageInfo(destWidth, destHeight, SKImageInfo.PlatformColorType, SKAlphaType.Premul);
+            var sampling = new SKSamplingOptions(SKCubicResampler.Mitchell);
             using (var surface = SKSurface.Create(info))
             using (var paint = new SKPaint())
             {
                 // high quality with antialiasing
                 paint.IsAntialias = true;
-                paint.FilterQuality = SKFilterQuality.High;
 
                 // draw the bitmap to fill the surface
-                surface.Canvas.DrawImage(image, new SKRectI(0, 0, destWidth, destHeight), paint);
+                surface.Canvas.DrawImage(image, new SKRect(0, 0, destWidth, destHeight), sampling, paint);
                 surface.Canvas.Flush();
 
                 using (var newImg = surface.Snapshot())
@@ -55,15 +55,20 @@ public class ImageService
             int destHeight = sourceHeight;
 
             var info = new SKImageInfo(destWidth, destHeight, SKImageInfo.PlatformColorType, SKAlphaType.Premul);
+            var sampling = new SKSamplingOptions(SKCubicResampler.Mitchell);
             using (var surface = SKSurface.Create(info))
             using (var paint = new SKPaint())
             {
                 // high quality with antialiasing
                 paint.IsAntialias = true;
-                paint.FilterQuality = SKFilterQuality.High;
 
                 // draw the bitmap to fill the surface
-                surface.Canvas.DrawImage(image, new SKRectI(sourceX, 0, sourceX + destWidth, destHeight), new SKRectI(0, 0, destWidth, destHeight), paint);
+                surface.Canvas.DrawImage(
+                    image,
+                    new SKRect(sourceX, 0, sourceX + destWidth, destHeight),
+                    new SKRect(0, 0, destWidth, destHeight),
+                    sampling,
+                    paint);
                 surface.Canvas.Flush();
 
                 using (var newImg = surface.Snapshot())

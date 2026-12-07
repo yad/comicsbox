@@ -10,7 +10,7 @@ ASP.NET Core MVC Application for managing and downloading comic book PDFs.
 
 ## Prerequisites
 
-- .NET 10 SDK installed.
+- .NET 11 SDK installed.
 - Comic files organized in configured paths, e.g., X:\eBooks\Mangas\SeriesName\*.pdf and X:\eBooks\Comics DC\SeriesName\*.pdf
 
 ## Configuration
