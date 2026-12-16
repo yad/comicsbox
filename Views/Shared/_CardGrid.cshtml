@@ -2,15 +2,14 @@
 
 @if (Model.Any())
 {
-    <div class="row g-2">
+    <div class="library-grid">
         @foreach (var item in Model)
         {
-            <div class="col-6 col-md-4 col-lg-3 d-flex justify-content-center">
-                <a class="text-decoration-none w-100 d-flex justify-content-center @(item.IsEmoji ? "zip-btn" : "") dynamic-link"
+            <a class="library-card-link @(item.IsEmoji ? "zip-btn" : "") dynamic-link"
                 href="@Url.Action(item.Action, item.Controller, item.RouteValues)"
                 data-category="@item.Category"
-                data-series="@(item.Series ?? "")">
-
+                data-series="@(item.Series ?? "")"
+                aria-label="@(item.IsEmoji ? item.Title : item.Action == "Download" ? $"Lire {item.Title}" : $"Ouvrir {item.Title}")">
                     <div class="card book-card">
                         <div class="book-cover">
                             @if (item.IsEmoji)
@@ -25,22 +24,27 @@
                         <div class="card-body">
                             <h5 class="card-title">@item.Title</h5>
                         </div>
-                        <div class="card-date">
-                            <h6 class="card-title">@item.Date</h6>
-                        </div>
-                        <div class="card-count">
-                            <h6 class="card-title">@(item.Count == null ? "" : string.Format("x{0}", item.Count))</h6>
-                        </div>
-
+                        @if (!string.IsNullOrWhiteSpace(item.Date) || item.Count.HasValue)
+                        {
+                            <div class="card-meta">
+                                @if (!string.IsNullOrWhiteSpace(item.Date))
+                                {
+                                    <span>@item.Date</span>
+                                }
+                                @if (item.Count.HasValue)
+                                {
+                                    <span>@item.Count tome(s)</span>
+                                }
+                            </div>
+                        }
                     </div>
-                </a>
-            </div>
+            </a>
         }
     </div>
 }
 else
 {
-    <p>Aucun élément trouvé.</p>
+    <p class="empty-state">Aucun élément trouvé.</p>
 }
 
 <script>

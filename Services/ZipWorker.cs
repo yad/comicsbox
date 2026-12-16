@@ -4,6 +4,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System.Collections.Concurrent;
 using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace comicsbox.Services;
 
@@ -14,6 +16,8 @@ public class ZipWorker : BackgroundService
 
     // Queue thread-safe
     private readonly ConcurrentQueue<(string category, string series)> _queue = new();
+    private readonly ConcurrentDictionary<string, byte> _queuedZips = new();
+    private readonly ConcurrentDictionary<string, byte> _failedZips = new();
 
     public ZipWorker(
         ILogger<ZipWorker> logger,
@@ -31,11 +35,29 @@ public class ZipWorker : BackgroundService
         if (string.IsNullOrWhiteSpace(category) || string.IsNullOrWhiteSpace(series))
             return;
 
-        _logger.LogInformation(
-            "Series queued for ZIP: {Category} / {Series}",
-            category, series);
+        var zipPath = GetZipFilePath(category, series);
+        if (_queuedZips.TryAdd(zipPath, 0))
+        {
+            _failedZips.TryRemove(zipPath, out _);
+            _logger.LogInformation(
+                "Series queued for ZIP: {Category} / {Series}",
+                category, series);
+            _queue.Enqueue((category, series));
+        }
+    }
 
-        _queue.Enqueue((category, series));
+    public bool HasFailed(string category, string series) =>
+        _failedZips.ContainsKey(GetZipFilePath(category, series));
+
+    public static string GetZipFilePath(string category, string series)
+    {
+        var key = SHA256.HashData(Encoding.UTF8.GetBytes($"{category}\0{series}"));
+        return Path.Combine(
+            Directory.GetCurrentDirectory(),
+            "wwwroot",
+            "cache",
+            "zip",
+            $"{Convert.ToHexString(key)}.zip");
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -44,9 +66,11 @@ public class ZipWorker : BackgroundService
         {
             if (_queue.TryDequeue(out var item))
             {
+                var zipPath = GetZipFilePath(item.category, item.series);
                 try
                 {
-                    await GenerateZipAsync(item.category, item.series, stoppingToken);
+                    if (!await GenerateZipAsync(item.category, item.series, stoppingToken))
+                        _failedZips.TryAdd(zipPath, 0);
                 }
                 catch (OperationCanceledException)
                 {
@@ -58,6 +82,11 @@ public class ZipWorker : BackgroundService
                         ex,
                         "Unhandled error generating ZIP for {Category}/{Series}",
                         item.category, item.series);
+                    _failedZips.TryAdd(zipPath, 0);
+                }
+                finally
+                {
+                    _queuedZips.TryRemove(zipPath, out _);
                 }
             }
             else
@@ -67,7 +96,7 @@ public class ZipWorker : BackgroundService
         }
     }
 
-    private async Task GenerateZipAsync(
+    private async Task<bool> GenerateZipAsync(
         string category,
         string series,
         CancellationToken ct)
@@ -79,25 +108,35 @@ public class ZipWorker : BackgroundService
         if (cat == null || !Directory.Exists(cat.Path))
         {
             _logger.LogWarning("Category not found or invalid: {Category}", category);
-            return;
+            return false;
         }
 
-        var seriesPath = Path.Combine(cat.Path, series);
-        if (!Directory.Exists(seriesPath))
+        var comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        var seriesPath = Directory.EnumerateDirectories(cat.Path)
+            .FirstOrDefault(path =>
+                string.Equals(Path.GetFileName(path), series, comparison));
+
+        if (seriesPath == null)
         {
-            _logger.LogWarning("Series folder not found: {SeriesPath}", seriesPath);
-            return;
+            _logger.LogWarning("Series folder not found: {Series} in {Category}", series, category);
+            return false;
         }
 
         var pdfFiles = Directory
-            .GetFiles(seriesPath, "*.pdf")
+            .EnumerateFiles(seriesPath)
+            .Where(file => string.Equals(
+                Path.GetExtension(file),
+                ".pdf",
+                StringComparison.OrdinalIgnoreCase))
             .OrderBy(f => f)
             .ToList();
 
         if (!pdfFiles.Any())
         {
             _logger.LogWarning("No PDF files found: {SeriesPath}", seriesPath);
-            return;
+            return false;
         }
 
         // Dossier cache ZIP
@@ -107,14 +146,14 @@ public class ZipWorker : BackgroundService
 
         Directory.CreateDirectory(zipDir);
 
-        var zipFinalPath = Path.Combine(zipDir, $"{category}-{series}.zip");
+        var zipFinalPath = GetZipFilePath(cat.Name, Path.GetFileName(seriesPath)!);
         var zipTempPath  = zipFinalPath + ".tmp";
 
         // ZIP déjà généré
         if (File.Exists(zipFinalPath))
         {
             _logger.LogInformation("ZIP already exists: {Zip}", zipFinalPath);
-            return;
+            return true;
         }
 
         // Nettoyage d'un .tmp précédent
@@ -152,6 +191,7 @@ public class ZipWorker : BackgroundService
             File.Move(zipTempPath, zipFinalPath, overwrite: true);
 
             _logger.LogInformation("ZIP created successfully: {Zip}", zipFinalPath);
+            return true;
         }
         catch
         {

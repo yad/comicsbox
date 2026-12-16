@@ -48,6 +48,8 @@ wwwroot/cache/zip/
 *.jpg
 *.jpeg
 *.png
+!wwwroot/icon-192.png
+!wwwroot/icon-512.png
 *.webp
 
 ############################################

@@ -57,7 +57,11 @@ public class ComicsController : Controller
     public IActionResult Series(string category, string? sort)
     {
         var sortMode = string.IsNullOrWhiteSpace(sort) ? "new" : sort;
-        var cacheKey = $"series::{category}::{sortMode}";
+        var cat = FindCategory(category);
+        if (cat == null || !Directory.Exists(cat.Path))
+            return NotFound();
+
+        var cacheKey = $"series::{cat.Name}::{sortMode}";
 
         if (_cache.TryGetValue(cacheKey, out LibraryViewModel? vm))
         {
@@ -65,22 +69,32 @@ public class ComicsController : Controller
             return View(vm);
         }
 
-        var cat = _categories.FirstOrDefault(c => c.Name == category);
-        if (cat == null || !Directory.Exists(cat.Path))
-            return NotFound();
+        var seriesEntries = Directory.GetDirectories(cat.Path)
+            .Select(dir =>
+            {
+                var pdfFiles = GetPdfFiles(dir);
+                return new
+                {
+                    Name = Path.GetFileName(dir),
+                    PdfFiles = pdfFiles,
+                    LatestPdfDate = pdfFiles
+                        .Select(System.IO.File.GetLastWriteTime)
+                        .DefaultIfEmpty(DateTime.MinValue)
+                        .Max()
+                };
+            })
+            .Where(x => !string.IsNullOrWhiteSpace(x.Name));
 
-        var directories = Directory.GetDirectories(cat.Path);
-
-        var sortedDirectories = sortMode switch
+        var sortedSeries = sortMode switch
         {
-            "new" => directories
-                .OrderByDescending(d => Directory.GetLastWriteTime(d)),
+            "new" => seriesEntries
+                .OrderByDescending(x => x.LatestPdfDate),
 
-            "count" => directories
-                .OrderByDescending(d => Directory.GetFiles(d).Length),
+            "count" => seriesEntries
+                .OrderByDescending(x => x.PdfFiles.Length),
 
-            _ => directories
-                .OrderBy(d => Path.GetFileName(d))
+            _ => seriesEntries
+                .OrderBy(x => x.Name)
         };
 
         vm = new LibraryViewModel
@@ -88,18 +102,12 @@ public class ComicsController : Controller
             Title = $"{category} – Séries",
             Category = category,
 
-            Items = sortedDirectories
-                .Select(dir => new
-                {
-                    FullPath = dir,
-                    Name = Path.GetFileName(dir)
-                })
-                .Where(x => !string.IsNullOrWhiteSpace(x.Name))
+            Items = sortedSeries
                 .Select(x => new CardItemViewModel
                 {
                     Title = x.Name!,
-                    Count = Directory.GetFiles(x.FullPath, "*.pdf").Length,
-                    Date = Directory.GetFiles(x.FullPath, "*.pdf").Select(f => new FileInfo(f).LastWriteTime).OrderByDescending(d => d).FirstOrDefault().ToString("yyyy-MM-dd"),
+                    Count = x.PdfFiles.Length,
+                    Date = x.PdfFiles.Length == 0 ? "" : x.LatestPdfDate.ToString("yyyy-MM-dd"),
                     ImageUrl = GetCoverPath(category, x.Name!),
                     Action = "Books",
                     Controller = "Comics",
@@ -120,7 +128,11 @@ public class ComicsController : Controller
     [HttpGet("{category}/{series}")]
     public IActionResult Books(string category, string series)
     {
-        var cacheKey = $"books::{category}::{series}";
+        if (!TryGetSeriesPath(category, series, out var cat, out var seriesPath))
+            return NotFound();
+
+        var canonicalSeries = Path.GetFileName(seriesPath)!;
+        var cacheKey = $"books::{cat!.Name}::{canonicalSeries}";
 
         if (_cache.TryGetValue(cacheKey, out LibraryViewModel? vm))
         {
@@ -128,34 +140,26 @@ public class ComicsController : Controller
             return View(vm);
         }
 
-        var cat = _categories.FirstOrDefault(c => c.Name == category);
-        if (cat == null)
-            return NotFound();
-
-        var seriesPath = Path.Combine(cat.Path, series);
-        if (!Directory.Exists(seriesPath))
-            return NotFound();
-
-        var books = Directory.GetFiles(seriesPath, "*.pdf")
+        var books = GetPdfFiles(seriesPath)
             .OrderBy(name => name)
             .Select(file => new CardItemViewModel
             {
                 Title = Path.GetFileNameWithoutExtension(file),
                 Date = new FileInfo(file).LastWriteTime.ToString("yyyy-MM-dd"),
-                ImageUrl = GetCoverPath(category, series, Path.GetFileName(file)),
+                ImageUrl = GetCoverPath(cat.Name, canonicalSeries, Path.GetFileName(file)),
                 Action = "Download",
                 Controller = "Comics",
-                RouteValues = new { category, series, file = Path.GetFileName(file) },
-                Category = category,
-                Series = series
+                RouteValues = new { category = cat.Name, series = canonicalSeries, file = Path.GetFileName(file) },
+                Category = cat.Name,
+                Series = canonicalSeries
             })
             .ToList();
 
         vm = new LibraryViewModel
         {
-            Title = series,
-            Category = category,
-            Series = series,
+            Title = canonicalSeries,
+            Category = cat.Name,
+            Series = canonicalSeries,
             Items = books
         };
 
@@ -167,10 +171,10 @@ public class ComicsController : Controller
                 ImageUrl = "📦",
                 Action = "DownloadSeries",
                 Controller = "Comics",
-                RouteValues = new { category, series },
+                RouteValues = new { category = cat.Name, series = canonicalSeries },
                 IsEmoji = true,
-                Category = category,
-                Series = series
+                Category = cat.Name,
+                Series = canonicalSeries
             });
         }
 
@@ -230,15 +234,16 @@ public class ComicsController : Controller
     [HttpGet("Comics/Download/{category}/{series}/{file}")]
     public IActionResult Download(string category, string series, string file)
     {
-        var cat = _categories.FirstOrDefault(c => c.Name == category);
-        if (cat == null)
+        if (!TryGetSeriesPath(category, series, out _, out var seriesPath) ||
+            string.IsNullOrWhiteSpace(file) ||
+            !string.Equals(Path.GetFileName(file), file, StringComparison.Ordinal) ||
+            !string.Equals(Path.GetExtension(file), ".pdf", StringComparison.OrdinalIgnoreCase))
             return NotFound();
 
-        var filePath = Path.Combine(cat.Path, series, Path.GetFileName(file));
+        var filePath = Path.Combine(seriesPath, file);
         if (!System.IO.File.Exists(filePath))
             return NotFound();
 
-        // Téléchargement PDF avec nom correct
         return PhysicalFile(filePath, "application/pdf", $"{series} - {file}");
     }
 
@@ -249,15 +254,20 @@ public class ComicsController : Controller
     [HttpGet("Comics/Zip/{category}/{series}")]
     public IActionResult DownloadSeries(string category, string series)
     {
-        var zipDir = Path.Combine("wwwroot", "cache", "zip");
-        Directory.CreateDirectory(zipDir);
+        if (!TryGetSeriesPath(category, series, out var cat, out var seriesPath))
+            return NotFound();
 
-        var zipPath = Path.Combine(zipDir, $"{category}-{series}.zip");
-        var url = Url.Action("DownloadSeriesFile", new { category, series });
+        var canonicalSeries = Path.GetFileName(seriesPath)!;
+        if (GetPdfFiles(seriesPath).Length == 0)
+            return NotFound();
+
+        var zipPath = ZipWorker.GetZipFilePath(cat!.Name, canonicalSeries);
+        Directory.CreateDirectory(Path.GetDirectoryName(zipPath)!);
+        var url = Url.Action("DownloadSeriesFile", new { category = cat.Name, series = canonicalSeries });
 
         if (!System.IO.File.Exists(zipPath))
         {
-            _zipWorker.Enqueue(category, series);
+            _zipWorker.Enqueue(cat.Name, canonicalSeries);
             return Json(new { status = "processing", url });
         }
 
@@ -271,21 +281,18 @@ public class ComicsController : Controller
     [HttpGet("Comics/ZipFile/{category}/{series}")]
     public IActionResult DownloadSeriesFile(string category, string series)
     {
-        var zipPath = Path.Combine(
-            Directory.GetCurrentDirectory(),
-            "wwwroot",
-            "cache",
-            "zip",
-            $"{category}-{series}.zip"
-        );
+        if (!TryGetSeriesPath(category, series, out var cat, out var seriesPath))
+            return NotFound();
 
+        var canonicalSeries = Path.GetFileName(seriesPath)!;
+        var zipPath = ZipWorker.GetZipFilePath(cat!.Name, canonicalSeries);
         if (!System.IO.File.Exists(zipPath))
             return NotFound();
 
         return PhysicalFile(
             zipPath,
             "application/zip",
-            $"{series}.zip"
+            $"{canonicalSeries}.zip"
         );
     }
 
@@ -296,12 +303,21 @@ public class ComicsController : Controller
     [HttpGet("Comics/ZipStatus/{category}/{series}")]
     public IActionResult CheckZipStatus(string category, string series)
     {
-        var zipPath = Path.Combine("wwwroot", "cache", "zip", $"{category}-{series}.zip");
-        var url = Url.Action("DownloadSeriesFile", new { category, series });
+        if (!TryGetSeriesPath(category, series, out var cat, out var seriesPath))
+            return NotFound();
 
-        return Json(System.IO.File.Exists(zipPath)
-            ? new { status = "ready", url }
-            : new { status = "processing", url });
+        var canonicalSeries = Path.GetFileName(seriesPath)!;
+        if (GetPdfFiles(seriesPath).Length == 0)
+            return NotFound();
+
+        var zipPath = ZipWorker.GetZipFilePath(cat!.Name, canonicalSeries);
+        var url = Url.Action("DownloadSeriesFile", new { category = cat.Name, series = canonicalSeries });
+        var status = System.IO.File.Exists(zipPath)
+            ? "ready"
+            : _zipWorker.HasFailed(cat.Name, canonicalSeries)
+                ? "failed"
+                : "processing";
+        return Json(new { status, url });
     }
 
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
@@ -324,9 +340,60 @@ public class ComicsController : Controller
         ViewData["ShowBackButton"] = true;
     }
 
+    private BookCategory? FindCategory(string? name)
+    {
+        return string.IsNullOrWhiteSpace(name)
+            ? null
+            : _categories.FirstOrDefault(c =>
+                string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private bool TryGetSeriesPath(
+        string? category,
+        string? series,
+        out BookCategory? bookCategory,
+        out string seriesPath)
+    {
+        bookCategory = FindCategory(category);
+        seriesPath = "";
+
+        if (bookCategory == null || string.IsNullOrWhiteSpace(series) || !Directory.Exists(bookCategory.Path))
+        {
+            bookCategory = null;
+            return false;
+        }
+
+        var comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+        var matchingPath = Directory.EnumerateDirectories(bookCategory.Path)
+            .FirstOrDefault(path =>
+                string.Equals(Path.GetFileName(path), series, comparison));
+
+        if (matchingPath == null)
+        {
+            bookCategory = null;
+            return false;
+        }
+
+        seriesPath = matchingPath;
+        return true;
+    }
+
+    private static string[] GetPdfFiles(string directory)
+    {
+        return Directory.EnumerateFiles(directory)
+            .Where(file => string.Equals(
+                Path.GetExtension(file),
+                ".pdf",
+                StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+    }
+
     private string GetCategoryCover(string category)
     {
-        var cat = _categories.FirstOrDefault(c => c.Name == category);
+        var cat = FindCategory(category);
         if (cat == null || !Directory.Exists(cat.Path))
             return GetPlaceholder();
 
@@ -344,7 +411,7 @@ public class ComicsController : Controller
         var series = seriesList[random.Next(seriesList.Count)]!;
 
         var seriesPath = Path.Combine(cat.Path, series);
-        var pdfs = Directory.GetFiles(seriesPath, "*.pdf")
+        var pdfs = GetPdfFiles(seriesPath)
             .OrderBy(f => f)
             .ToList();
 
@@ -428,15 +495,10 @@ public class ComicsController : Controller
             "thumbnails"
         );
 
-        var cat = _categories.FirstOrDefault(c => c.Name == category);
-        if (cat == null || !Directory.Exists(cat.Path))
+        if (!TryGetSeriesPath(category, series, out _, out var seriesPath))
             return GetPlaceholder();
 
-        var seriesPath = Path.Combine(cat.Path, series);
-        if (!Directory.Exists(seriesPath))
-            return GetPlaceholder();
-
-        var pdfs = Directory.GetFiles(seriesPath, "*.pdf")
+        var pdfs = GetPdfFiles(seriesPath)
             .OrderBy(f => f)
             .ToList();
 

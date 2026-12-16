@@ -1,90 +1,57 @@
 ﻿<!DOCTYPE html>
-<html lang="en">
+<html lang="fr">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>ComicsBox</title>
 
-    <!-- Favicon classique -->
     <link rel="icon" type="image/x-icon" href="~/favicon.ico" />
-
-    <!-- Apple touch icon (pour iOS / iPadOS) -->
-    <link rel="apple-touch-icon" sizes="180x180" href="~/logo192.png" />
-
-    <!-- Manifest pour PWA -->
+    <link rel="apple-touch-icon" sizes="192x192" href="~/icon-192.png" />
     <link rel="manifest" href="~/manifest.json" />
-
-    <!-- Thème couleur (barre de navigation mobile) -->
-    <meta name="theme-color" content="#ff6b35" />
-
-    <!-- Styles CSS -->
+    <meta name="theme-color" content="#17191f" />
     <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
 </head>
 <body id="body" class="theme-dark d-flex flex-column min-vh-100">
 
     <header>
-        <nav class="navbar navbar-expand-sm navbar-modern mb-3">
-            <div class="container-fluid d-flex align-items-center justify-content-between">
-
-                <!-- LEFT: Home + Back -->
-                <div class="d-flex align-items-center">
-                    <!-- Home -->
-                    <button class="header-btn" type="button" onclick="home()" title="Accueil">
-                        🏠
-                    </button>
-
-                    <!-- Back (n'affiche pas sur Home) -->
+        <nav class="navbar-modern" aria-label="Navigation principale">
+            <div class="navbar-inner">
+                <div class="navbar-start">
+                    <a class="brand" href="@Url.Action("Index", "Comics")" aria-label="ComicsBox, accueil">
+                        <img class="brand-mark" src="~/comicsbox-icon.svg" asp-append-version="true" width="40" height="40" alt="" />
+                        <span>ComicsBox</span>
+                    </a>
                     @if (ViewData["ShowBackButton"] as bool? ?? false)
                     {
-                        <button class="header-btn" type="button" onclick="back()" title="Retour">
-                            ◀️
+                        <button class="header-btn back-btn" type="button" onclick="history.back()" aria-label="Retour" title="Retour">
+                            <span aria-hidden="true">←</span><span class="button-label">Retour</span>
                         </button>
                     }
                 </div>
 
-                <!-- RIGHT: Search + Theme -->
-                <div class="d-flex align-items-center">
-                    <!-- Search form -->
-                    <form class="d-flex align-items-center search-form" method="get" action="@Url.Action("Search", "Comics")">
-                        <input class="form-control" type="search" name="query" placeholder="Rechercher des séries..." aria-label="Search">
-                        <button class="header-btn" type="submit">🔍</button>
+                <div class="navbar-actions">
+                    <form class="search-form" method="get" action="@Url.Action("Search", "Comics")" role="search">
+                        <label class="visually-hidden" for="site-search">Rechercher une série</label>
+                        <input id="site-search" class="form-control" type="search" name="query" placeholder="Rechercher une série…" />
+                        <button class="header-btn search-submit" type="submit" aria-label="Rechercher" title="Rechercher">
+                            <span aria-hidden="true">⌕</span>
+                        </button>
                     </form>
-
-                    <!-- Sort toggle -->
-                    <button id="sort-toggle" class="header-btn" type="button">🆕</button>
-
-                    <!-- Theme toggle -->
-                    <button id="theme-toggle" class="header-btn" type="button">🌙</button>
+                    <button id="sort-toggle" class="header-btn" type="button" aria-label="Changer le tri" title="Changer le tri">🆕</button>
+                    <button id="theme-toggle" class="header-btn" type="button" aria-label="Changer de thème" title="Changer de thème">🌙</button>
                 </div>
-
             </div>
         </nav>
     </header>
 
-    <main role="main" class="flex-fill container pb-3">
+    <main role="main" class="flex-fill page-shell">
         @RenderBody()
     </main>
 
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
 
-    <!-- THEME TOGGLE -->
     <script>
-        function home() {
-            const pathBase = '@Context.Request.PathBase';
-            if(pathBase === "") {
-                window.location.href = `/`;
-            }
-            else {
-                const newUrl = window.location.href.split(pathBase)[0] + pathBase + `/`;
-                window.location.href = newUrl;
-            }
-        }
-
-        function back() {
-            window.history.back();
-        }
-
         (function(){
             const body = document.getElementById('body');
             const sortToggle = document.getElementById('sort-toggle');

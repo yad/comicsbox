@@ -5,8 +5,10 @@
 }
 
 <div class="container">
-    <div class="text-center my-5">
-        <h1 class="display-4">@Model.Title</h1>
+    <div class="page-heading">
+        <p class="eyebrow">Série</p>
+        <h1>@Model.Title</h1>
+        <p class="page-subtitle">Touchez une couverture pour ouvrir le PDF et lire.</p>
     </div>
 
     <partial name="_CardGrid" model="Model.Items" />
@@ -37,23 +39,47 @@ document.addEventListener("DOMContentLoaded", () => {
             const category = btn.dataset.category;
             const series = btn.dataset.series;
 
-            // Lancer génération ZIP via API RESTful
-            const startResp = await fetch(`${pathBase}/Comics/Zip/${encodeURIComponent(category)}/${encodeURIComponent(series)}`);
-            const startData = await startResp.json();
+            const hideOverlay = () => overlay.classList.add("d-none");
+            const zipUrl = `${pathBase}/Comics/Zip/${encodeURIComponent(category)}/${encodeURIComponent(series)}`;
+            const statusUrl = `${pathBase}/Comics/ZipStatus/${encodeURIComponent(category)}/${encodeURIComponent(series)}`;
+            const fileUrl = `${pathBase}/Comics/ZipFile/${encodeURIComponent(category)}/${encodeURIComponent(series)}`;
 
-            // Polling pour vérifier quand le ZIP est prêt
-            const interval = setInterval(async () => {
-                const statusResp = await fetch(`${pathBase}/Comics/ZipStatus/${encodeURIComponent(category)}/${encodeURIComponent(series)}`);
-                const statusData = await statusResp.json();
+            try {
+                const startResp = await fetch(zipUrl);
+                if (!startResp.ok) throw new Error("Échec du démarrage de la génération.");
 
-                if (statusData.status === "ready") {
-                    clearInterval(interval);
-                    overlay.classList.add("d-none");
-
-                    // Téléchargement réel
-                    window.location.href = `${pathBase}/Comics/ZipFile/${encodeURIComponent(category)}/${encodeURIComponent(series)}`;
+                const startData = await startResp.json();
+                if (startData.status === "ready") {
+                    hideOverlay();
+                    window.location.href = fileUrl;
+                    return;
                 }
-            }, 1500);
+
+                const interval = setInterval(async () => {
+                    try {
+                        const statusResp = await fetch(statusUrl);
+                        if (!statusResp.ok) throw new Error("Échec de la vérification.");
+
+                        const statusData = await statusResp.json();
+                        if (statusData.status === "ready") {
+                            clearInterval(interval);
+                            hideOverlay();
+                            window.location.href = fileUrl;
+                        } else if (statusData.status === "failed") {
+                            clearInterval(interval);
+                            hideOverlay();
+                            alert("La génération du ZIP a échoué. Réessayez plus tard.");
+                        }
+                    } catch {
+                        clearInterval(interval);
+                        hideOverlay();
+                        alert("Impossible de vérifier l’état du ZIP. Réessayez.");
+                    }
+                }, 1500);
+            } catch {
+                hideOverlay();
+                alert("Impossible de démarrer la génération du ZIP. Réessayez.");
+            }
         });
     });
 });

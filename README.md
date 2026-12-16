@@ -6,7 +6,8 @@ ASP.NET Core MVC Application for managing and downloading comic book PDFs.
 
 - Browse comic categories (e.g., Mangas, Comics DC) stored in configured paths
 - View series within each category
-- View and download PDF files
+- Read PDFs directly in the browser or download complete series as ZIP files
+- Tablet-friendly cover grid, with touch-sized controls and dark/light themes
 
 ## Prerequisites
 
