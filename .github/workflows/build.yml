@@ -1,0 +1,44 @@
+name: Build linux-x64
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-latest
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Publish
+        run: >
+          dotnet publish comicsbox.csproj
+          -c Release
+          -r linux-x64
+          --self-contained true
+          -o publish
+
+      - name: Archive
+        run: tar -czf comicsbox-linux-x64.tar.gz -C publish .
+
+      - name: Release "latest"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --cleanup-tag --yes || true
+          gh release create latest comicsbox-linux-x64.tar.gz \
+            --title "Dernier build" \
+            --notes "Build automatique du commit ${{ github.sha }}" \
+            --target ${{ github.sha }}
